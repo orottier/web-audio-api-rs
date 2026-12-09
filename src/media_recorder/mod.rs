@@ -12,7 +12,7 @@ use std::error::Error;
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 type EventCallback = Box<dyn FnOnce(Event) + Send + 'static>;
 type BlobEventCallback = Box<dyn FnMut(BlobEvent) + Send + 'static>;
@@ -262,6 +262,7 @@ impl MediaRecorder {
         std::thread::spawn(move || {
             // for now, only record single track
             let mut stream_iter = inner.stream.get_tracks()[0].iter();
+            let mut deadline = Instant::now();
             let buf = match stream_iter.next() {
                 None => return,
                 Some(Err(error)) => {
@@ -272,10 +273,23 @@ impl MediaRecorder {
             };
 
             let mut recorded_data = RecordedData::new(blob);
+            deadline += Duration::from_secs_f64(buf.duration());
             recorded_data.encode_first(buf);
             *inner.recorded_data.lock().unwrap() = recorded_data;
 
-            for item in stream_iter {
+            loop {
+                if !inner.active.load(Ordering::Relaxed) {
+                    return;
+                }
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if !remaining.is_zero() {
+                    std::thread::sleep(remaining.min(Duration::from_millis(10)));
+                    continue;
+                }
+
+                let Some(item) = stream_iter.next() else {
+                    break;
+                };
                 if !inner.active.load(Ordering::Relaxed) {
                     return; // recording has stopped
                 }
@@ -288,6 +302,7 @@ impl MediaRecorder {
                     }
                 };
 
+                deadline += Duration::from_secs_f64(buf.duration());
                 inner.record(buf);
             }
 
@@ -345,32 +360,41 @@ mod tests {
 
     #[test]
     fn test_record() {
-        let data_received = Arc::new(AtomicBool::new(false));
-
-        let buffers = vec![
-            Ok(AudioBuffer::from(vec![vec![1.; 1024]], 48000.)),
-            Ok(AudioBuffer::from(vec![vec![2.; 1024]], 48000.)),
-            Ok(AudioBuffer::from(vec![vec![3.; 1024]], 48000.)),
-        ];
-        let track = MediaStreamTrack::from_iter(buffers);
+        let lengths = [480, 1440, 960];
+        let mut buffers = lengths
+            .map(|len| Ok(AudioBuffer::from(vec![vec![1.; len]], 48000.)))
+            .into_iter();
+        let (poll_send, polls) = crossbeam_channel::unbounded();
+        let track = MediaStreamTrack::from_iter(std::iter::from_fn(move || {
+            poll_send.send(Instant::now()).unwrap();
+            buffers.next()
+        }));
         let stream = MediaStream::from_tracks(vec![track]);
         let recorder = MediaRecorder::new(&stream, Default::default());
-
-        {
-            let data_received = Arc::clone(&data_received);
-            recorder.set_ondataavailable(move |_| data_received.store(true, Ordering::Relaxed));
-        }
-
-        // setup channel to await recorder completion
-        let (send, recv) = crossbeam_channel::bounded(1);
-        recorder.set_onstop(move |_| {
-            let _ = send.send(());
-        });
+        let (data_send, data) = crossbeam_channel::unbounded();
+        recorder.set_ondataavailable(move |event| data_send.send(event.blob.data).unwrap());
+        let (stop_send, stop) = crossbeam_channel::bounded(1);
+        recorder.set_onstop(move |_| stop_send.send(()).unwrap());
 
         recorder.start();
+        stop.recv_timeout(Duration::from_secs(5)).unwrap();
 
-        let _ = recv.recv();
-        assert!(data_received.load(Ordering::Relaxed));
+        let times: Vec<_> = polls.try_iter().collect();
+        assert_eq!(times.len(), lengths.len() + 1);
+        let mut frames = 0;
+        for (time, length) in times[1..].iter().zip(lengths) {
+            frames += length;
+            let elapsed = time.duration_since(times[0]);
+            assert!(
+                elapsed + Duration::from_millis(2)
+                    >= Duration::from_secs_f64(frames as f64 / 48000.)
+            );
+        }
+
+        let wav: Vec<_> = data.try_iter().flatten().collect();
+        let ctx = OfflineAudioContext::new(1, 128, 48000.);
+        let buf = ctx.decode_audio_data_sync(Cursor::new(wav)).unwrap();
+        assert_eq!(buf.length(), frames);
     }
 
     #[test]
