@@ -774,23 +774,16 @@ impl AudioProcessor for BiquadFilterRenderer {
         let output = &mut outputs[0];
         let sample_rate = scope.sample_rate;
 
-        // handle tail time
-        if input.is_silent() {
-            let mut ended = true;
-
-            if self
-                .xy
-                .iter()
-                .any(|v| v.iter().copied().any(f64::is_normal))
-            {
-                ended = false;
-            }
-
-            // input is silent and filter history is clean
-            if ended {
-                output.make_silent();
-                return false;
-            }
+        // A recursive tail can persist at tiny normal f64 values indefinitely (#674).
+        if input.is_silent()
+            && !self.xy.iter().any(|v| {
+                v.iter()
+                    .any(|x| x.is_finite() && x.abs() >= crate::SILENCE_THRESHOLD)
+            })
+        {
+            self.xy.clear();
+            output.make_silent();
+            return false;
         }
 
         // eventually resize state according to input number of channels

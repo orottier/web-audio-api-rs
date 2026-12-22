@@ -161,18 +161,13 @@ impl AudioProcessor for GainRenderer {
 
         // very fast track for mute or pass-through
         if gain.len() == 1 {
-            // 1e-6 is -120 dB when close to 0 and ±8.283506e-6 dB when close to 1
-            // very probably small enough to not be audible
-            let threshold = 1e-6;
-
-            let diff_to_zero = gain[0].abs();
-            if diff_to_zero <= threshold {
+            if gain[0].abs() < crate::SILENCE_THRESHOLD as f32 {
                 output.make_silent();
                 return false;
             }
 
-            let diff_to_one = (1. - gain[0]).abs();
-            if diff_to_one <= threshold {
+            // Within roughly 0.000009 dB of unity.
+            if (1. - gain[0]).abs() <= 1e-6 {
                 *output = input.clone();
                 return false;
             }
@@ -203,7 +198,24 @@ impl AudioProcessor for GainRenderer {
 mod tests {
     use super::*;
     use crate::context::OfflineAudioContext;
+    use crate::node::AudioScheduledSourceNode;
     use float_eq::assert_float_eq;
+
+    #[test]
+    fn test_silence_threshold() {
+        for (value, expected) in [(5e-11, 0.), (-1e-10, -1e-10)] {
+            let mut context = OfflineAudioContext::new(1, 128, 48_000.);
+
+            let mut source = context.create_constant_source();
+            let gain = context.create_gain();
+            gain.gain().set_value(value);
+            source.connect(&gain).connect(&context.destination());
+            source.start();
+
+            let output = context.start_rendering_sync();
+            assert_eq!(output.get_channel_data(0)[0], expected);
+        }
+    }
 
     #[test]
     fn test_audioparam_value_applies_immediately() {

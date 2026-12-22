@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix: BiquadFilterNode and IIRFilterNode can release almost silent tails
+- Use a shared -200 dB silence threshold for filter tails
 - Fix: AudioBufferSourceNode looping playback starting >= loopEnd
 - Fix: PannerNode cone gain was reversed for listener orientation
 - Fix: PannerNode HRTF direction mapping of front/back and above/below
