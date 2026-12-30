@@ -17,6 +17,9 @@ use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 /// see. <https://webaudio.github.io/web-audio-api/#render-quantum>
 pub(crate) const RENDER_QUANTUM_SIZE: usize = 128;
 
+/// Absolute cutoff for treating residual values as zero (-200 dB for amplitudes).
+pub(crate) const SILENCE_THRESHOLD: f64 = 1e-10;
+
 /// Maximum number of channels for audio processing
 pub const MAX_CHANNELS: usize = 32;
 

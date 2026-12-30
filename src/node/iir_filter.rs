@@ -332,26 +332,17 @@ impl AudioProcessor for IirFilterRenderer {
         let input = &inputs[0];
         let output = &mut outputs[0];
 
-        // handle tail time
-        if input.is_silent() {
-            let mut ended = true;
-
-            // if all values in states are 0., we have nothing left to process
-            self.states.iter().all(|state| {
-                if state[..self.norm_coeffs.len()]
+        // A recursive tail can persist at tiny normal f64 values indefinitely (#674).
+        if input.is_silent()
+            && !self.states.iter().any(|v| {
+                v[..self.norm_coeffs.len()]
                     .iter()
-                    .any(|&v| v.is_normal())
-                {
-                    ended = false;
-                }
-                // if ended is false, `iter().all` will stop early
-                ended
-            });
-
-            if ended {
-                output.make_silent();
-                return false;
-            }
+                    .any(|x| x.is_finite() && x.abs() >= crate::SILENCE_THRESHOLD)
+            })
+        {
+            self.states.clear();
+            output.make_silent();
+            return false;
         }
 
         // eventually resize state according to input number of channels
@@ -524,6 +515,36 @@ mod tests {
         let mut phase_response = [0., 1.0];
 
         iir.get_frequency_response(&frequency_hz, &mut mag_response, &mut phase_response);
+    }
+
+    #[test]
+    fn test_recursive_filter_tails_end_on_silence() {
+        use crate::RENDER_QUANTUM_SIZE as BLOCK;
+
+        for biquad in [true, false] {
+            let mut context = OfflineAudioContext::new(1, 10 * BLOCK, 48_000.);
+            let mut source = context.create_buffer_source();
+            source.set_buffer(AudioBuffer::from(vec![vec![1.]], 48_000.));
+
+            if biquad {
+                // Lowpass settings from #674.
+                let filter = context.create_biquad_filter();
+                filter.frequency().set_value(380.);
+                filter.q().set_value(0.3);
+                source.connect(&filter).connect(&context.destination());
+            } else {
+                let filter = context.create_iir_filter(vec![1.], vec![1., -0.96]);
+                source.connect(&filter).connect(&context.destination());
+            }
+            source.start();
+            drop(source);
+
+            let output = context.start_rendering_sync();
+            let samples = output.get_channel_data(0);
+            // Both tails outlast the impulse but fall below the cutoff by block 9.
+            assert!(samples[BLOCK..2 * BLOCK].iter().any(|x| x.abs() > 1e-10));
+            assert!(samples[9 * BLOCK..].iter().all(|&x| x == 0.));
+        }
     }
 
     #[test]

@@ -19,7 +19,7 @@ use crate::{assert_valid_time_value, AtomicF32, RENDER_QUANTUM_SIZE};
 /// For SetTargetAtTime event, that theoretically cannot end, if the diff between
 /// the current value and the target is below this threshold, the value is set
 /// to target value and the event is considered ended.
-const SNAP_TO_TARGET: f32 = 1e-10;
+const SNAP_TO_TARGET: f32 = crate::SILENCE_THRESHOLD as f32;
 
 #[track_caller]
 fn assert_is_finite(value: f32) {

@@ -375,8 +375,7 @@ struct WaveShaperRenderer {
     downsampler_x2: Resampler,
     // down sampler configured to divide by 4 the upsampled signal
     downsampler_x4: Resampler,
-    // check if silence can be propagated, i.e. if curve if None or if
-    // it's output value for zero signal is zero (i.e. < 1e-9)
+    // Silence propagates when the curve maps zero to approximately zero.
     can_propagate_silence: bool,
 }
 
@@ -498,11 +497,11 @@ impl AudioProcessor for WaveShaperRenderer {
             // We can propagate silent input only if the center of the curve is zero
             self.can_propagate_silence = if let Some(curve) = &self.curve {
                 if curve.len() % 2 == 1 {
-                    curve[curve.len() / 2].abs() < 1e-9
+                    curve[curve.len() / 2].abs() < crate::SILENCE_THRESHOLD as f32
                 } else {
                     let a = curve[curve.len() / 2 - 1];
                     let b = curve[curve.len() / 2];
-                    ((a + b) / 2.).abs() < 1e-9
+                    ((a + b) / 2.).abs() < crate::SILENCE_THRESHOLD as f32
                 }
             } else {
                 true
@@ -582,6 +581,19 @@ mod tests {
     use super::*;
 
     const LENGTH: usize = 555;
+
+    #[test]
+    fn test_silence_threshold() {
+        for (value, expected) in [(5e-11, 0.), (-1e-10, -1e-10)] {
+            let mut context = OfflineAudioContext::new(1, 128, 48_000.);
+            let mut shaper = context.create_wave_shaper();
+            shaper.set_curve(vec![value, value]);
+            shaper.connect(&context.destination());
+
+            let output = context.start_rendering_sync();
+            assert_eq!(output.get_channel_data(0)[0], expected);
+        }
+    }
 
     #[test]
     fn build_with_new() {
