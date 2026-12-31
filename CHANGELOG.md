@@ -1,6 +1,6 @@
 # Version History
 
-## Unreleased
+## Version 1.9.0 (2026-12-31)
 
 - Fix: BiquadFilterNode and IIRFilterNode can release almost silent tails
 - Use a shared -200 dB silence threshold for filter tails
