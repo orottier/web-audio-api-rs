@@ -158,6 +158,18 @@ Unless you explicitly state otherwise, any contribution intentionally submitted
 for inclusion in web-audio-api-rs by you, shall be licensed as MIT, without any
 additional terms or conditions.
 
+## AI Tool Use Policy
+
+You're welcome to use AI tools to work with this library, test it, check
+its behavior against the spec, investigate bugs, and make improvements.
+
+Before asking for maintainer time, invest some of your own. Review and
+understand what you submit, verify your claims, and test relevant changes.
+
+We expect you to write issues, pull request descriptions, and comments in
+your own words. Keep them concise, explain what you checked and where you're
+unsure, and be ready to answer questions and work through feedback yourself.
+
 ## License
 
 This project is licensed under the [MIT license].
